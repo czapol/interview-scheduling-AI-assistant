@@ -1,187 +1,231 @@
+# AI Scheduling & Interview Coordinator
 
-# Yoga Teacher Coach · Streamlit App
+Turn ChatGPT (or any LLM runtime) into a hands‑off coordinator that:
 
-Interactive study and teaching companion for yoga trainees and teachers.
-Ask questions about poses, sequencing, and yoga history; the app answers using your **Library documents** (vector store) and, optionally, reputable **web sources**—with clear citations and safety notes.
-
-> 💡 Designed to prioritize your uploaded documents first, and fall back to the web when needed.
+1. parses a resume + job‑description link + a desired day/time,
+2. books an interview on your calendar, and
+3. emails the candidate with tailored “fit” bullets grounded in their resume vs. the JD.
 
 ---
 
 ## ✨ Features
 
-* **Chat UI** with memory of the conversation.
-* **Source hierarchy:** Library → Web (configurable).
-* **Citations** clearly marked as `Library` or `Web`.
-* **Pose breakdowns** (cues, benefits, regressions/progressions, contraindications).
-* **History/philosophy summaries** with references.
-* **Configurable system prompt** via `prompt.txt`.
-* **Env-based credentials** loaded with `python-dotenv`.
+* **Single‑prompt workflow**: paste resume/JD link + target day/time → the agent does the rest.
+* **Smart slotting**: picks the nearest viable slot if only a date is given; respects time zones.
+* **Auto‑summary of JD**: extracts 5–7 responsibilities & 5–7 must‑have skills from the JD link.
+* **Resume parsing**: derives 4–6 concrete “fit” bullets mapped to the JD (no fluff, no fabrication).
+* **Calendar event**: creates an event with agenda, links, attendees, reminders.
+* **Candidate email**: warm, concise message with the scheduled time in the candidate’s time zone.
+* **Full chat recap**: returns what was scheduled and what got sent, plus citations for any web content.
+
+> Designed to be *tool‑aware*: Knowledge Base (uploaded files), Web (for the JD), Calendar, and Gmail.
 
 ---
 
-## 🧱 Architecture (at a glance)
+## 🧰 What’s in this repo
 
-* **Streamlit** front end (`app.py`)
-* **Agents module** (e.g., `Agent`, `Runner`, `FileSearchTool`, `WebSearchTool`)
-* **Vector store / Library** (identified by `VECTOR_STORE_ID`)
-* **OpenAI API** (or compatible provider) for LLM calls
-* **Prompt file**: `prompt.txt` (role & behavior instructions)
+* `app.py` — example runner (or integration stub) that wires the prompt to your LLM/tooling.
+* `README.md` — you’re here.
 
----
-
-## ✅ Requirements
-
-* Python 3.10+
-* A virtual environment (recommended)
-* Accounts/keys for:
-
-  * `OPENAI_API_KEY` (or your chosen model provider)
-  * `VECTOR_STORE_ID` (ID for your vector store / “Library”)
-
-Suggested `requirements.txt` (adjust to your stack):
-
-```txt
-streamlit>=1.37
-python-dotenv>=1.0
-openai>=1.40  # or your chosen client lib
-# plus whatever your `agents` module needs
-```
+*(You can rename/restructure to fit your stack: Streamlit, FastAPI, LangGraph, n8n, MCP, etc.)*
 
 ---
 
-## 🚀 Quickstart
+## 🧭 How it works (at a glance)
 
-1. **Clone & create env**
+1. **Inputs**: candidate name/email, resume (file or pasted text), JD URL, requested day/time.
+2. **JD fetch** (Web): scrape & extract responsibilities/skills → cached summary with source citation.
+3. **Resume parse** (KB): extract experiences/keywords → map to JD → 4–6 “fit” bullets.
+4. **Slot pick** (Calendar): verify/choose the earliest suitable future slot; time‑zone normalize.
+5. **Event create** (Calendar): title, attendees, agenda, links, reminders.
+6. **Email send** (Gmail): subject/body with time in candidate’s TZ + fit bullets + confirmation ask.
+7. **Chat recap**: show schedule, attendees, links, and (if applicable) sources.
+
+---
+
+## 🚀 Quick start
+
+### 1) Clone & install
 
 ```bash
-git clone <your-repo-url>
-cd <your-repo>
-python -m venv .venv
-source .venv/bin/activate   # on Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+# Python 3.10+ recommended
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt  # if you maintain one
 ```
 
-2. **Create `.env`**
+### 2) Environment
 
-```env
-# Required
+Create a `.env` with the following (adjust to your stack):
+
+```ini
+# LLM
 OPENAI_API_KEY=sk-...
-VECTOR_STORE_ID=vs_...
 
-# Optional (examples)
-MODEL_NAME=gpt-4o-mini
-# STREAMLIT_SERVER_PORT=8501
+# Calendar + Gmail (OAuth 2.0 — Google Cloud Console)
+GOOGLE_CLIENT_ID=...
+GOOGLE_CLIENT_SECRET=...
+GOOGLE_REDIRECT_URI=http://localhost:8888/oauth2/callback
+# Storage for tokens; path is up to you
+GOOGLE_TOKEN_PATH=.secrets/google_tokens.json
+
+# App defaults
+APP_TIMEZONE=America/Los_Angeles  # user’s local tz
+DEFAULT_MEETING_PLATFORM=Teams    # or Zoom/Google Meet
+DEFAULT_DURATION_MIN=45
+DEFAULT_SLOT_HOUR_LOCAL=10        # used when only a date is provided
 ```
 
-> The app uses `load_dotenv(find_dotenv(), override=True)`, so it will load the **nearest** `.env` file (e.g., project root). If you keep `.env` in a subfolder (like “week 2/.env”), it will still be discovered.
+> If you are using a hosted stack (n8n, serverless, etc.), set these in your platform’s secret store.
 
-3. **(Optional) Edit `prompt.txt`**
-   Customize the assistant’s role, style, and tool policy.
+### 3) Google APIs setup (Calendar + Gmail)
 
-4. **Run**
+1. Create a **Google Cloud project** and enable **Calendar API** and **Gmail API**.
+2. Configure an **OAuth consent screen** (External) and create OAuth **Client ID** (Web/App).
+3. Add your redirect URI(s).
+4. Save credentials as environment variables; on first run, complete the OAuth flow to generate tokens.
+
+> For corporate domains, ensure scopes & domain‑wide delegation policies allow Calendar/Gmail sending.
+
+### 4) Run
 
 ```bash
-streamlit run app.py
+python app.py
 ```
 
-Open the local URL shown in the terminal.
+*(Swap for `streamlit run app.py` or your framework’s entrypoint if you’re using Streamlit/FastAPI/etc.)*
 
 ---
 
-## 🧭 How to Use
+## 🗣️ Master Prompt (drop‑in)
 
-* Set your **knowledge sources** in the sidebar:
+Use this as your **system/developer** prompt. It defines the role, tools, rules, and the one‑shot workflow.
 
-  * ✅ **Library** (uses `FileSearchTool` → vector store)
-  * ✅ **Web** (uses `WebSearchTool`)
-* Ask questions in natural language:
+<details>
+<summary>Open the master prompt</summary>
 
-  * “Break down **Trikoṇāsana**: alignment, key actions, common errors.”
-  * “Summarize the **kleshas** in plain English with citations.”
-  * “Give a **45-minute beginner sequence** with timings and props.”
+**Role**: AI Executive Assistant that schedules interviews and communicates with candidates.
+**Tools**: Knowledge Base (uploaded files), Web (for JD), Calendar, Gmail.
+**Date/Time rules**: Today’s context; “next Wednesday” = the upcoming Wednesday; convert email times to the candidate’s TZ when provided; otherwise, default to the user’s TZ.
+**Safety**: Never fabricate; ask only for strictly missing critical items; cite web sources in chat.
 
-**Citations** appear inline/at the end.
+**Core workflow** (single‑pass):
 
-* `Source: Library — "<Document Title>", p./L#`
-* `Source: Web — Site/Author, "Page Title" (Date)`
+1. **Ingest inputs** (required: candidate_name, candidate_email, resume, job_description_url, requested_day_or_datetime; optional: candidate_timezone, interview_type, duration_minutes, location_or_meeting_link_pref, hiring_manager_name, panelists[], notes_for_invite). If only a day is given, default to 10:00–10:45 user‑local unless busy; then pick the next free slot that day; otherwise next business day at the same hour.
+2. **Open JD & extract** 5–7 responsibilities & 5–7 must‑have skills (Web). **Cite** the JD URL in chat.
+3. **Parse resume** (KB) and produce 4–6 JD‑aligned fit bullets.
+4. **Pick/confirm slot**; ensure it’s in the future; convert for candidate email.
+5. **Create calendar event**: title `Interview: <Candidate Name> — <Role/Team>`, attendees (candidate optional), agenda, links, reminders.
+6. **Send candidate email** (Gmail): warm, concise; include time in their TZ, meeting link/location, duration, what to expect, tailored fit bullets; ask to confirm or propose alternates.
+7. **Return chat summary** with event details and (if applicable) sources.
 
----
+**Missing‑info handling**: Ask only for JD link, resume, or candidate email if missing; otherwise proceed.
 
-## ⚠️ Safety Notes (built-in)
+**Output**: concise chat recap; emails under ~180 words; no citations in emails; include citations in chat when JDs are fetched.
 
-* Educational guidance only; **no medical advice**.
-* Flags contraindications (e.g., pregnancy, glaucoma, hypertension).
-* Will acknowledge uncertainty or missing data instead of guessing.
+**Trigger phrase**: “Understood. When you provide the resume, job link, and preferred day or datetime, I’ll book the interview and email the candidate with tailored fit highlights.”
 
----
-
-## 🧰 Environment Variables
-
-| Variable          | Required | Description                                           |
-| ----------------- | -------- | ----------------------------------------------------- |
-| `OPENAI_API_KEY`  | ✅        | API key for your LLM provider                         |
-| `VECTOR_STORE_ID` | ✅        | Identifier for your Library/vector store              |
-| `MODEL_NAME`      | ❌        | Model override (e.g., `gpt-4o-mini`)                  |
-| others…           | ❌        | Add any additional keys your `agents` module requires |
+</details>
 
 ---
 
-## 📂 Project Structure (example)
+## 🧪 Example command payload
+
+You can paste this JSON into your UI or call from code:
+
+```json
+{
+  "candidate_name": "First Last",
+  "candidate_email": "first.last@example.com",
+  "candidate_timezone": "America/New_York",
+  "resume_source": "uploaded_file",
+  "job_description_url": "https://careers.example.com/job/123",
+  "role_title": "Senior Data Scientist",
+  "company_name": "Acme",
+  "requested_day_or_datetime": "2025-11-13",
+  "interview_type": "video",
+  "duration_minutes": 45,
+  "location_or_meeting_link_pref": "Teams",
+  "hiring_manager_name": "Jane Lee",
+  "panelists": ["jlee@acme.com", "adata@acme.com"],
+  "notes_for_invite": "Focus on causal inference and experimentation background."
+}
+```
+
+---
+
+## 🧷 Email & calendar templates
+
+**Email subject**: `Interview with {{company_name}} for {{role_title}}`
+
+**Email body (short)**
 
 ```
-.
-├── app.py
-├── prompt.txt
-├── app.py              # your Agent, Runner, FileSearchTool, WebSearchTool, etc.
-├── requirements.txt
-└── .env
+Hi {{candidate_name}},
+
+We’re excited to speak with you about the {{role_title}} role at {{company_name}}.
+
+When: {{weekday, Month Day, Year}}, {{start_time}}–{{end_time}} ({{candidate_timezone}})
+Format: {{interview_type}} ({{meeting_link_or_location}})
+Duration: {{duration_minutes}} minutes
+
+Why you may be a strong fit:
+- {{fit_bullet_1}}
+- {{fit_bullet_2}}
+- {{fit_bullet_3}}
+- {{fit_bullet_4}}
+
+If the time doesn’t work, please share 2–3 alternatives this week and next (with your time zone).
+
+Thanks,
+{{sender_name}}
+{{sender_title}} | {{company_name}}
+{{sender_email}}
 ```
 
----
+**Calendar event**
 
-## 🧪 Troubleshooting
-
-**`KeyError: 'OPENAI_API_KEY'` or “No API key found.”**
-
-* Ensure `.env` exists and contains `OPENAI_API_KEY`.
-* Verify you launched the app **from the folder that contains** (or is above) `.env`.
-* The app uses `find_dotenv()` to locate the nearest `.env`. If your `.env` lives in `week 2/.env`, it should still load. If not, move `.env` to the repo root.
-
-**“Please select at least one source.”**
-
-* In the sidebar, enable **Library** and/or **Web**.
-
-**`prompt.txt file not found`**
-
-* Create a `prompt.txt` in the app directory, or adjust `load_instructions()` to a default string.
-
-**Vector store not connecting**
-
-* Double-check `VECTOR_STORE_ID`.
-* Confirm your `FileSearchTool` is configured to use that ID and has access to your embedded docs.
+* **Title**: `Interview: <Candidate Name> — <Role/Team>`
+* **Description**: agenda + JD URL + resume link + internal notes
+* **Reminders**: 10 min + 1 day (if supported)
 
 ---
 
-## 🛫 Deployment
+## ⚙️ Configuration knobs
 
-* **Streamlit Community Cloud** (quickest)
-* **Docker/Cloud Run/Heroku/Azure App Service**
-
-  * Supply environment variables as managed secrets.
-  * Mount or bake `prompt.txt` into the image.
-  * Ensure outbound network for web search (if enabled).
+* `DEFAULT_SLOT_HOUR_LOCAL` — the hour you want the agent to default to when only a date is given.
+* `DEFAULT_DURATION_MIN` — default interview length; can be overridden per request.
+* `DEFAULT_MEETING_PLATFORM` — Teams/Zoom/Google Meet; ensure your calendar integrations can create links.
+* `APP_TIMEZONE` — user’s primary TZ.
 
 ---
 
-## 📜 License
+## 🔐 Privacy & safety
 
-MIT (or your preferred license)
+* The agent **never fabricates** skills/experience; all fit bullets come from the supplied resume.
+* Email recipients & calendar attendees are limited to those you explicitly provide.
+* Store OAuth tokens and API keys in a secure secret store; do not commit `.env` or tokens to VCS.
 
 ---
 
-## 🙏 Credits
+## 🧯 Troubleshooting
 
-Built with ❤️ using Streamlit, `python-dotenv`, and a custom agents toolkit.
+* **JD link blocked/paywalled**: paste the job text or provide an accessible URL.
+* **OPENAI_API_KEY KeyError**: ensure `.env` is loaded before your app reads `os.environ["OPENAI_API_KEY"]` (e.g., `python-dotenv`).
+* **Time zone looks wrong**: pass `candidate_timezone` (IANA format, e.g., `America/New_York`).
+* **Gmail send fails**: verify OAuth scopes include `gmail.send` and the account isn’t restricted.
+* **Calendar event not visible**: check you created it on the correct calendar and invited expected attendees.
 
-> *Namaste — May your practice bring you peace and strength 🕉️*
+---
+
+## 🗺️ Roadmap (nice‑to‑haves)
+
+* Panel scheduler (auto‑find overlapping free time across multiple interviewers).
+* ATS hooks (Greenhouse/Lever) to pull JDs & post outcomes.
+* Multi‑template emails (first screen, onsite, challenge assignment).
+* Analytics (conversion rates by slot length, show‑rate by day/time, etc.).
+
+---
+
+## 📄 License
+
+MIT (or your choice). Remember to review your org’s policy before emailing candidates from automated systems.
